@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SK Joiner - Steal a Brainrot</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0d0d11;
+    color: #e0e0e0;
+    font-family: 'Segoe UI', sans-serif;
+    min-height: 100vh;
+  }
+  header {
+    background: #09090d;
+    border-bottom: 2px solid #dc1420;
+    padding: 16px 24px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  header h1 { color: #dc1420; font-size: 20px; letter-spacing: 1px; }
+  #dot {
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: #555;
+    margin-left: auto;
+  }
+  #dot.connected { background: #3cdc3c; box-shadow: 0 0 6px #3cdc3c; }
+  #status-text { font-size: 12px; color: #888; }
+
+  .controls {
+    padding: 16px 24px;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+    border-bottom: 1px solid #1e1e2a;
+  }
+  .controls label { font-size: 12px; color: #888; }
+  .controls input {
+    background: #16161f;
+    border: 1px solid #2a2a3a;
+    border-radius: 6px;
+    color: #fff;
+    padding: 6px 10px;
+    font-size: 13px;
+    width: 120px;
+  }
+  .controls input:focus { outline: none; border-color: #dc1420; }
+  #counter { margin-left: auto; font-size: 12px; color: #555; }
+
+  .col-header {
+    display: grid;
+    grid-template-columns: 130px 1fr 100px 80px;
+    gap: 8px;
+    padding: 8px 24px;
+    font-size: 11px;
+    color: #555;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    border-bottom: 1px solid #1a1a24;
+  }
+
+  #server-list { padding: 8px 16px; }
+
+  .server-card {
+    background: #14141c;
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin-bottom: 6px;
+    display: grid;
+    grid-template-columns: 130px 1fr 100px 80px;
+    gap: 8px;
+    align-items: start;
+    border: 1px solid #1e1e2a;
+    transition: border-color 0.2s;
+  }
+  .server-card:hover { border-color: #dc1420; }
+  .server-card.good { border-color: #2a5a2a; background: #111a11; }
+
+  .players { font-size: 12px; font-weight: bold; color: #ddd; line-height: 1.6; }
+  .animals { font-size: 11px; color: #90d090; line-height: 1.6; }
+  .gen {
+    font-size: 13px;
+    font-weight: bold;
+    color: #50e870;
+    text-align: right;
+    padding-top: 2px;
+  }
+  .gen.zero { color: #555; }
+  .join-btn {
+    background: #dc1420;
+    color: #fff;
+    border: none;
+    border-radius: 5px;
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: bold;
+    cursor: pointer;
+    width: 100%;
+    transition: background 0.15s;
+  }
+  .join-btn:hover { background: #ff2030; }
+
+  #empty {
+    text-align: center;
+    color: #333;
+    padding: 60px 20px;
+    font-size: 14px;
+    line-height: 2;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>⚡ SK JOINER</h1>
+  <span style="color:#555;font-size:13px">Steal a Brainrot</span>
+  <span id="status-text">Conectando...</span>
+  <div id="dot"></div>
+</header>
+
+<div class="controls">
+  <label>Mín gen/s:</label>
+  <input type="text" id="min-input" placeholder="$0" value="">
+  <span id="counter">0 servidores</span>
+</div>
+
+<div class="col-header">
+  <span>JUGADOR</span>
+  <span>ANIMALES</span>
+  <span style="text-align:right">GEN/S</span>
+  <span></span>
+</div>
+
+<div id="server-list">
+  <div id="empty">Sin servidores activos.<br>Ejecuta el script Lua y activa 📡 REPORTAR.</div>
+</div>
+
+<script>
+const WS_URL = `wss://${location.host}`;
+const servers = new Map();
+let minVal = 0;
+let ws;
+
+function parseVal(v) {
+  if (typeof v === 'number') return v;
+  if (!v) return 0;
+  const s = v.toString().toUpperCase().replace(/[\s$,]/g, '');
+  const n = parseFloat(s);
+  if (isNaN(n)) return 0;
+  if (s.includes('T')) return n * 1e12;
+  if (s.includes('B')) return n * 1e9;
+  if (s.includes('M')) return n * 1e6;
+  if (s.includes('K')) return n * 1e3;
+  return n;
+}
+
+function fmtVal(n) {
+  if (!n || n === 0) return '$0';
+  if (n >= 1e12) return `$${(n/1e12).toFixed(1)}T`;
+  if (n >= 1e9)  return `$${(n/1e9).toFixed(1)}B`;
+  if (n >= 1e6)  return `$${(n/1e6).toFixed(1)}M`;
+  if (n >= 1e3)  return `$${(n/1e3).toFixed(1)}K`;
+  return `$${Math.floor(n)}`;
+}
+
+function renderList() {
+  const list = document.getElementById('server-list');
+  const empty = document.getElementById('empty');
+  const counter = document.getElementById('counter');
+
+  // filtrar por mínimo
+  const filtered = [...servers.values()].filter(s => s.totalGen >= minVal);
+  filtered.sort((a, b) => b.totalGen - a.totalGen);
+
+  // limpiar filas existentes
+  list.querySelectorAll('.server-card').forEach(el => el.remove());
+
+  counter.textContent = `${filtered.length} servidor${filtered.length !== 1 ? 'es' : ''}`;
+  empty.style.display = filtered.length === 0 ? 'block' : 'none';
+
+  for (const srv of filtered) {
+    const card = document.createElement('div');
+    card.className = 'server-card' + (srv.totalGen >= minVal && minVal > 0 ? ' good' : '');
+    card.dataset.jobId = srv.jobId;
+
+    -- jugadores
+    local pNames = (srv.players || []).map(p => p.name).join('<br>');
+    const pDiv = document.createElement('div');
+    pDiv.className = 'players';
+    pDiv.innerHTML = pNames || '—';
+
+    // animales
+    const animals = [];
+    for (const p of (srv.players || [])) {
+      for (const a of (p.animals || [])) animals.push(a);
+    }
+    const aDiv = document.createElement('div');
+    aDiv.className = 'animals';
+    aDiv.innerHTML = animals.length > 0 ? animals.join('<br>') : '—';
+
+    // gen/s
+    const gDiv = document.createElement('div');
+    gDiv.className = 'gen' + (srv.totalGen === 0 ? ' zero' : '');
+    gDiv.textContent = fmtVal(srv.totalGen) + '/s';
+
+    // join
+    const btn = document.createElement('button');
+    btn.className = 'join-btn';
+    btn.textContent = '⚡ JOIN';
+    btn.onclick = () => {
+      const url = `roblox://experiences/start?placeId=${srv.placeId}&gameInstanceId=${srv.jobId}`;
+      window.location.href = url;
+    };
+
+    card.appendChild(pDiv);
+    card.appendChild(aDiv);
+    card.appendChild(gDiv);
+    card.appendChild(btn);
+    list.appendChild(card);
+  }
+}
+
+function connect() {
+  ws = new WebSocket(WS_URL);
+
+  ws.onopen = () => {
+    document.getElementById('dot').className = 'connected';
+    document.getElementById('status-text').textContent = 'Conectado';
+  };
+
+  ws.onmessage = (e) => {
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+
+    if (msg.type === 'server_list') {
+      for (const srv of (msg.servers || [])) {
+        servers.set(srv.jobId, srv);
+      }
+      renderList();
+    }
+
+    if (msg.type === 'server_update') {
+      servers.set(msg.jobId, msg);
+      renderList();
+    }
+  };
+
+  ws.onclose = () => {
+    document.getElementById('dot').className = '';
+    document.getElementById('status-text').textContent = 'Desconectado';
+    setTimeout(connect, 4000);
+  };
+
+  ws.onerror = () => ws.close();
+}
+
+document.getElementById('min-input').addEventListener('input', (e) => {
+  minVal = parseVal(e.target.value);
+  renderList();
+});
+
+connect();
+</script>
+</body>
+</html>
