@@ -28875,7 +28875,7 @@ end)
 -- AUTOMATIC MULTI-SOURCE LANGUAGE DETECTION & LIVE I18N ENGINE
 -- (Zero top-level locals added; weak-keyed source tracking; 12 languages + Auto)
 -- ============================================================================
-do
+do (function()
 	local LocSvc = game:GetService("LocalizationService")
 	local LANG_ORDER = { "auto", "en", "es", "pt", "fr", "de", "ru", "id", "tr", "it", "ja", "ko", "zh" }
 	local LANG_NAMES = {
@@ -29476,7 +29476,7 @@ do
 	end
 
 	STORAGE.I18N = I18N
-end
+end)() end
 
 STORAGE.Load()
 if STORAGE.I18N and STORAGE.I18N.Init then
